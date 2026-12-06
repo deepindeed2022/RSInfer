@@ -43,13 +43,13 @@ from typing import TYPE_CHECKING, Any
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO), str(REPO / "engine")]
 
-from deploy.models import ds1017, qwen38  # noqa: E402
+from deploy.models import ds1017, qwen4, qwen38  # noqa: E402
 from deploy.models.hf import cut, read_config  # noqa: E402
 
 if TYPE_CHECKING:
     from core.common.ids import UnitId
 
-RECIPES: tuple[types.ModuleType, ...] = (qwen38, ds1017)
+RECIPES: tuple[types.ModuleType, ...] = (qwen38, ds1017, qwen4)
 HOST = "host-a"
 SCHED = {"host": HOST, "role": "sched", "index": 0}
 SPEC_ALGORITHMS = {"EAGLE": "eagle", "NEXTN": "eagle"}
@@ -237,6 +237,8 @@ def plan(args: argparse.Namespace) -> tuple[Path, Path, dict[str, float], types.
     model = Path(args.model).resolve()
     cfg = read_config(model)
     recipe = recipe_for(cfg)
+    if prepare := getattr(recipe, "prepare", None):
+        prepare(args, model)
     args.page_size = args.page_size or recipe.PAGE_SIZE
     workers = worker_units(args.source, recipe)
     if args.layers:

@@ -6,8 +6,9 @@
 - `serve_ds1017.sh`：DS1017（4×SM100，DP4/EP4）的一键启动与热改封装。会自动按当前 Python 的 `torch.version.cuda` 对齐多版本 CUDA 工具链（`CUDA_HOME`、`nvcc`、`LD_LIBRARY_PATH`、`TRITON_PTXAS_PATH`）并从 `nvidia.cu13` 补齐 `CPATH`，支持 `serve` / `status` / `chat` / `complete` / `control` / `sleep` / `wake` / `stop`。完整实操示例（含改配置/改代码热更新 Demo 与进程日志路径）见 [../doc/quickstart.md](../doc/quickstart.md)。
 - `models/`：每个模型家族一个 recipe，按模型目录的 `config.json` 选。`hf.py` 是几个 recipe 共用的读配置、截层。
   - `qwen38.py`：`Qwen3_5ForConditionalGeneration` / `Qwen3_5ForCausalLM`。
+  - `qwen4.py`：`Qwen4MoeForConditionalGeneration` 的单设备文本参考实现。
   - `ds1017.py`（2026-11-14）：`DeepseekV41ForCausalLM`，DeepSeek-V4.1 的文本模型（[../doc/specs/v1-ds1017.md](../doc/specs/v1-ds1017.md)）。它自己的参数有 `--ds-backend`（`dsv4.backend`：`auto`、`reference`、`tilelang`、`deepinfer`；`auto` 在装了 DeepInfer 那几个 kernel 库的 SM 10.0 卡上选 `deepinfer`，显式点名某个后端时只用它自己的 kernel）、`--yoco-clip`（默认 0 关闭，给 140 启用 YoCo compact 有界重放）与 `--yoco-mask`；`--page-size` 不给时是 128（DeepInfer 的 block，它的分页 indexer 要每页 64 或 128 个 latent；Qwen 不给时是 16）；完整模型默认开启前缀缓存（仅截层后无 `kv.paged` 时关闭）；不支持 `--dummy`（它的矩阵按 FP8/FP4 字节和 scale 存，`initialize_dummy_weights` 只填浮点张量；随机权重用 `checkpoint` 生成）。
-  - 两族模型的单元都提供 `model@1`，一个 worker 只装一族：`serve` 在拓扑里把 worker 的单元列出来，去掉别的 recipe 独有的（`WORKER_ONLY`）；`control apply --source` / `check --source` 按新工作区重算名单并在变化时更新拓扑。
+  - 各族模型的单元都提供 `model@1`，一个 worker 只装一族：`serve` 在拓扑里把 worker 的单元列出来，去掉别的 recipe 独有的（`WORKER_ONLY`）；`control apply --source` / `check --source` 按新工作区重算名单并在变化时更新拓扑。
 - 引擎进程只从引擎的快照和 Python 环境里 import（节点代理把每个进程的 `PYTHONPATH` 设成快照目录）。所以 `tilelang` 和 DeepInfer 的 kernel 库（DeepGEMM、FlashMLA、TileKernels、DeepSelect）要装进跑引擎的那个 Python 环境里；用 `pip install --target` 放在一边的，引擎进程看不到，`kernels.tilelang` 就什么都不注册，层用参照 kernel。多版本 CUDA 主机上直接用 `deploy/serve_ds1017.sh` 即可自动对齐 `nvcc` 与 `CPATH`。
 
 ## 命令
@@ -23,6 +24,29 @@
 | `$A control <命令> ...` | 控制面客户端（`python -m core.control.client`）：`check`、`apply`、`status`、`introspect`、`logs`，参数照旧；控制面地址从运行目录里找 |
 | `$A chat "..."` / `$A complete "..."` | 发一个请求（chat 或 completions），流式打到标准输出 |
 | `$A checkpoint --config <目录> --out <目录>` | 按一份配置生成随机权重，布局和这个模型家族的真 checkpoint 一样（Qwen3.8：多模态命名 `model.language_model.*`，外加加载器会跳过的 `visual`、`mtp` 张量）；可以只保留前 N 层 |
+
+### Qwen4-35B-A3B 文本参考
+
+RSInfer 使用锁定的环境。另建 Qwen4 参考环境，安装适配本机 GPU 的 PyTorch、
+Transformers 5.26 或更新的 5.x 版本及 Accelerate。以 CUDA 13.0 为例：
+
+```sh
+uv sync --python 3.12 --extra gpu --extra frontend --no-dev
+uv venv --python 3.12 .venv-qwen4
+uv pip install --python .venv-qwen4/bin/python torch --index-url https://download.pytorch.org/whl/cu130
+uv pip install --python .venv-qwen4/bin/python 'transformers[accelerate]>=5.26,<6'
+.venv/bin/python deploy/rsinfer.py serve /path/to/Qwen4-35B-A3B-FP8 \
+  --qwen4-python .venv-qwen4/bin/python --gpu 0 --max-context 4096 --max-rows 8 --timeout 900
+```
+
+前端需要 fast tokenizer。若 checkpoint 提供 `tokenizer-compat/tokenizer.json`，
+recipe 会自动使用该目录。也可通过 `--tokenizer` 指定匹配的 fast tokenizer 和聊天模板。
+
+此 recipe 是单设备、逐请求 eager 执行的文本参考。它使用 Transformers
+实现的 QSA、GDN、MoE 和 PLE，把 block FP8 权重在加载时还原为激活 dtype。
+RSInfer 负责请求调度，参考子进程持有权重和请求内的缓存。子进程隔离两套
+`kernels` Python 包，模型逻辑 Unit 重载时可复用其状态。CUDA Graph、MTP、
+跨请求前缀复用和多卡属于后续适配范围。
 
 **运行目录**（`--run`，默认 `run/rsinfer`）就是一个引擎：拓扑和配置（`topology.json`、`config.json`）、控制面的状态（`control/`）、快照和各进程的日志（`host-a/snapshots/`）、`engine.json`（控制面进程、URL、控制面地址），`--detach` 时还有 `engine.log`。每个命令都靠 `--run` 找到它的引擎；一个运行目录里同时只能有一个引擎，上一个引擎还有进程留着（比如控制面崩了，worker 还在）时 `serve` 也拒绝，先 `stop`。
 

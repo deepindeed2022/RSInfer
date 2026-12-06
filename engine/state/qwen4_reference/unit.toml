@@ -1,0 +1,18 @@
+[unit]
+id = "state.qwen4_reference"
+kind = "state"
+process = ["worker"]
+entry = "state.qwen4_reference.unit:Unit"
+
+[provides]
+services = ["state.qwen4.reference@1"]
+
+[requires]
+services = ["state.holder@1"]
+
+[reads]
+config = ["weights.path", "holder.sleep", "batch.max_rows", "batch.max_context_len", "frontend.response_timeout_s"]
+
+[config]
+"qwen4.reference_python" = { type = "str", default = "", binding = "startup", doc = "Python executable in the Qwen4 reference environment." }
+"qwen4.reference_dtype" = { type = "str", default = "bf16", binding = "startup", doc = "Activation and cache dtype for the eager Qwen4 reference." }

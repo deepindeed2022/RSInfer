@@ -1,0 +1,14 @@
+[unit]
+id = "models.qwen4"
+kind = "logic"
+process = ["worker"]
+entry = "models.qwen4.unit:Unit"
+
+[provides]
+services = ["model@1"]
+
+[requires]
+services = ["state.qwen4.reference@1"]
+
+[reads]
+config = ["alloc.radix_cache", "plan.cuda_graph", "sched.overlap", "spec.algorithm"]
