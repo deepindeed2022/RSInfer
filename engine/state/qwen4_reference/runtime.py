@@ -5,7 +5,6 @@ from __future__ import annotations
 import ctypes
 import importlib
 import json
-import os
 import signal
 import sys
 import traceback
@@ -116,10 +115,11 @@ def serve(conn: Connection, path: Path, device: str, dtype: str, context: int) -
 
 
 if __name__ == "__main__":
-    fd, worker, directory, device, dtype, context = sys.argv[1:]
+    fd, directory, device, dtype, context = sys.argv[1:]
     if sys.platform == "linux":
+        # PR_SET_PDEATHSIG stops an in-flight GPU step when its worker exits.
         ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)
-    if os.getppid() != int(worker):
-        raise SystemExit("the Qwen4 worker exited before starting the reference process")
     with Connection(int(fd)) as connection:
-        serve(connection, Path(directory), device, dtype, int(context))
+        # The parent waits for the ready reply. Readability here means its socket closed.
+        if not connection.poll(0):
+            serve(connection, Path(directory), device, dtype, int(context))

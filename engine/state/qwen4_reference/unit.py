@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import socket
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -32,7 +31,7 @@ class ReferenceState:
         try:
             # Isolated mode keeps Transformers' hub kernels separate from RSInfer's kernels units.
             command = [python, "-I", str(Path(__file__).with_name("runtime.py")),
-                       str(child.fileno()), str(os.getpid()), path, device, dtype, str(max_context)]
+                       str(child.fileno()), path, device, dtype, str(max_context)]
             self.proc = subprocess.Popen(command, pass_fds=(child.fileno(),))
             self.connection = Connection(parent.detach())
         finally:
